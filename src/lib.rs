@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-laptop-platform-profiles: laptop platform profiles component model.
 //!
 //! Real implementation: profiless, events, validation, deterministic storage.
