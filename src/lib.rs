@@ -1,240 +1,261 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-laptop-platform-profiles: laptop platform profiles component model.
+//! SigmaOS-laptop-platform-profiles — vendor platform-profile detection.
 //!
-//! Real implementation: profiless, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Maps DMI vendor → expected platform-profile driver, probes
+//! sysfs for the actual interface, and reports thermal/power
+//! context that profiles affect.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Profiles {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// Vendor profile mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VendorProfile {
+    pub vendor: &'static str,       // DMI match substring (lowercase)
+    pub driver: &'static str,       // expected platform driver/module
+    pub sysfs_path: &'static str,   // profile sysfs attribute
+    pub choices_attr: &'static str, // sibling attr listing choices
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+pub const PROFILES: &[VendorProfile] = &[
+    VendorProfile {
+        vendor: "asus",
+        driver: "asus-nb-wmi",
+        sysfs_path: "/sys/firmware/acpi/platform_profile",
+        choices_attr: "/sys/firmware/acpi/platform_profile_choices",
+    },
+    VendorProfile {
+        vendor: "lenovo",
+        driver: "ideapad_laptop",
+        sysfs_path: "/sys/devices/platform/VPC2004:*/conservation_mode",
+        choices_attr: "",
+    },
+    VendorProfile {
+        vendor: "dell",
+        driver: "dell-wmi",
+        sysfs_path: "/sys/devices/platform/dell-wmi/thermal_*/platform_profile",
+        choices_attr: "",
+    },
+    VendorProfile {
+        vendor: "framework",
+        driver: "framework_laptop",
+        sysfs_path: "/sys/class/power_supply/framework_ac/online",
+        choices_attr: "",
+    },
+    VendorProfile {
+        vendor: "hp",
+        driver: "hp-wmi",
+        sysfs_path: "/sys/devices/platform/hp-wmi/platform_profile",
+        choices_attr: "",
+    },
+    VendorProfile {
+        vendor: "msi",
+        driver: "msi-ec",
+        sysfs_path: "/sys/devices/platform/msi-ec/platform_profile",
+        choices_attr: "",
+    },
+    VendorProfile {
+        vendor: "system76",
+        driver: "system76_acpi",
+        sysfs_path: "/sys/bus/platform/drivers/system76_acpi",
+        choices_attr: "",
+    },
+    VendorProfile {
+        vendor: "samsung",
+        driver: "samsung-laptop",
+        sysfs_path: "/sys/devices/platform/samsung/laptop_mode",
+        choices_attr: "",
+    },
+];
+
+/// DMI identity.
+#[derive(Debug, Clone, Default)]
+pub struct Dmi {
+    pub sys_vendor: String,
+    pub product_name: String,
+    pub board_vendor: String,
+    pub board_name: String,
+    pub chassis_type: String,
 }
 
-#[derive(Debug)]
-pub enum LaptopPlatformProfilesError {
-    EmptyProfilesName,
-    DuplicateProfiles(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
+fn read_dmi(key: &str) -> String {
+    std::fs::read_to_string(format!("/sys/class/dmi/id/{key}"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
-impl fmt::Display for LaptopPlatformProfilesError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyProfilesName => write!(f, "profiles name must not be empty"),
-            Self::DuplicateProfiles(id) => write!(f, "duplicate profiles {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
+/// Read DMI info live.
+pub fn dmi() -> Dmi {
+    Dmi {
+        sys_vendor: read_dmi("sys_vendor"),
+        product_name: read_dmi("product_name"),
+        board_vendor: read_dmi("board_vendor"),
+        board_name: read_dmi("board_name"),
+        chassis_type: read_dmi("chassis_type"),
     }
 }
 
-impl std::error::Error for LaptopPlatformProfilesError {}
-
-pub struct LaptopPlatformProfiles {
-    pub name: String,
-    profiless: BTreeMap<String, Profiles>,
-    events: BTreeMap<String, Event>,
+/// Match vendor to expected profile driver.
+pub fn expected_profile(vendor: &str) -> Option<&'static VendorProfile> {
+    let v = vendor.to_lowercase();
+    PROFILES.iter().find(|p| v.contains(p.vendor))
 }
 
-impl LaptopPlatformProfiles {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            profiless: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
+/// Does a sysfs path exist (handles * globs simply by checking prefix dir)?
+fn path_exists(p: &str) -> bool {
+    if !p.contains('*') {
+        return std::path::Path::new(p).exists();
     }
+    // glob-lite: check parent dir entries
+    let (dir, pat) = p.rsplit_once('/').unwrap_or(("/", p));
+    let Some(suffix) = pat.strip_suffix("/*") else {
+        // match "thermal_*" inside dir — handle one-level glob
+        return glob_match_in(dir, pat);
+    };
+    let _ = suffix;
+    glob_match_in(dir, pat)
+}
 
-    pub fn add_profiles(&mut self, item: Profiles) -> Result<(), LaptopPlatformProfilesError> {
-        if item.name.trim().is_empty() {
-            return Err(LaptopPlatformProfilesError::EmptyProfilesName);
-        }
-        let id = item.id.clone();
-        if self.profiless.contains_key(&id) {
-            return Err(LaptopPlatformProfilesError::DuplicateProfiles(id.clone()));
-        }
-        self.profiless.insert(id, item);
-        Ok(())
-    }
-
-    pub fn profiles_count(&self) -> usize {
-        self.profiless.len()
-    }
-
-    pub fn get_profiles(&self, id: &str) -> Option<&Profiles> {
-        self.profiless.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), LaptopPlatformProfilesError> {
-        if event.subject.trim().is_empty() {
-            return Err(LaptopPlatformProfilesError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn profiless(&self) -> impl Iterator<Item = &Profiles> {
-        self.profiless.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.profiless.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, LaptopPlatformProfilesError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(LaptopPlatformProfilesError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || LaptopPlatformProfilesError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_profiles(Profiles {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+fn glob_match_in(dir: &str, pat: &str) -> bool {
+    // pat like "thermal_*" or "VPC2004:*" — match entry names in dir
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if glob_match(pat, &n) {
+                return true;
             }
         }
-        Ok(store)
     }
+    false
+}
+
+fn glob_match(pattern_re: &str, s: &str) -> bool {
+    // simple wildcard match: * → any seq, ? → any char
+    fn m(p: &[u8], t: &[u8]) -> bool {
+        if p.is_empty() {
+            return t.is_empty();
+        }
+        match p[0] {
+            b'*' => (0..=t.len()).any(|i| m(&p[1..], &t[i..])),
+            b'?' => !t.is_empty() && m(&p[1..], &t[1..]),
+            c => !t.is_empty() && t[0] == c && m(&p[1..], &t[1..]),
+        }
+    }
+    m(pattern_re.as_bytes(), s.as_bytes())
+}
+
+/// Live profile interface status.
+#[derive(Debug, Clone)]
+pub struct ProfileStatus {
+    pub vendor: String,
+    pub driver: Option<&'static str>,
+    pub interface_present: bool,
+    pub current: Option<String>,
+    pub choices: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+/// Probe live profile status for this machine.
+pub fn probe() -> ProfileStatus {
+    let d = dmi();
+    let vendor = if !d.sys_vendor.is_empty() {
+        d.sys_vendor.clone()
+    } else {
+        d.board_vendor.clone()
+    };
+    let mut st = ProfileStatus {
+        vendor,
+        driver: None,
+        interface_present: false,
+        current: None,
+        choices: vec![],
+        notes: vec![],
+    };
+    let Some(p) = expected_profile(&st.vendor) else {
+        st.notes.push("no known vendor profile mapping".into());
+        return st;
+    };
+    st.driver = Some(p.driver);
+
+    // Generic platform_profile sysfs (ASUS, Dell, HP, MSI use it)
+    let pp = "/sys/firmware/acpi/platform_profile";
+    if let Ok(v) = std::fs::read_to_string(pp) {
+        st.interface_present = true;
+        st.current = Some(v.trim().to_string());
+        if let Ok(c) = std::fs::read_to_string("/sys/firmware/acpi/platform_profile_choices") {
+            st.choices = c.split_whitespace().map(String::from).collect();
+        }
+        st.notes.push(format!("platform_profile via {}", p.driver));
+        return st;
+    }
+
+    // powerprofilesctl backend (works on many vendors)
+    if which("powerprofilesctl") {
+        st.interface_present = true;
+        st.notes
+            .push("powerprofilesctl available (platform_profile abstraction)".into());
+    }
+
+    st.notes.push(format!(
+        "expected driver '{}' not exposing profile sysfs",
+        p.driver
+    ));
+    st
+}
+
+/// Power supply summary relevant to profiles.
+pub fn power_context() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir("/sys/class/power_supply") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let read = |f: &str| {
+                std::fs::read_to_string(e.path().join(f))
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default()
+            };
+            out.push((
+                name,
+                format!(
+                    "type={} status={} online={}",
+                    read("type"),
+                    read("status"),
+                    read("online")
+                ),
+            ));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn which(name: &str) -> bool {
+    let paths = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+    paths
+        .split(':')
+        .any(|d| std::path::Path::new(d).join(name).exists())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_profiles(id: &str, name: &str) -> Profiles {
-        Profiles {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn vendor_match() {
+        assert_eq!(
+            expected_profile("ASUSTeK COMPUTER INC.").unwrap().driver,
+            "asus-nb-wmi"
+        );
+        assert_eq!(expected_profile("LENOVO").unwrap().driver, "ideapad_laptop");
+        assert!(expected_profile("Acer").is_none());
     }
 
     #[test]
-    fn test_create() {
-        let m = LaptopPlatformProfiles::new("LaptopPlatformProfiles");
-        assert_eq!(m.name, "LaptopPlatformProfiles");
-        assert_eq!(m.profiles_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn glob_matcher() {
+        assert!(glob_match("thermal_*", "thermal_zone1"));
+        assert!(!glob_match("thermal_*", "battery"));
+        assert!(glob_match("VPC2004:*", "VPC2004:05"));
     }
 
     #[test]
-    fn test_add_profiles() {
-        let mut m = LaptopPlatformProfiles::new("LaptopPlatformProfiles");
-        m.add_profiles(sample_profiles("a1", "Alpha")).unwrap();
-        assert_eq!(m.profiles_count(), 1);
-        assert!(m.get_profiles("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = LaptopPlatformProfiles::new("LaptopPlatformProfiles");
-        assert!(m.add_profiles(sample_profiles("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = LaptopPlatformProfiles::new("LaptopPlatformProfiles");
-        m.add_profiles(sample_profiles("x", "One")).unwrap();
-        assert!(m.add_profiles(sample_profiles("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = LaptopPlatformProfiles::new("LaptopPlatformProfiles");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn dmi_readable() {
+        let d = dmi();
+        assert!(!d.sys_vendor.is_empty() || !d.board_vendor.is_empty());
     }
 }
