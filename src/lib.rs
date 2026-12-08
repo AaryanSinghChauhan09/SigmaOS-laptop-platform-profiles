@@ -185,6 +185,13 @@ pub fn probe() -> ProfileStatus {
         return st;
     }
 
+    // Vendor-specific sysfs path probe (e.g. ideapad conservation_mode)
+    if path_exists(p.sysfs_path) {
+        st.interface_present = true;
+        st.notes
+            .push(format!("vendor interface present at {}", p.sysfs_path));
+    }
+
     // powerprofilesctl backend (works on many vendors)
     if which("powerprofilesctl") {
         st.interface_present = true;
@@ -192,10 +199,12 @@ pub fn probe() -> ProfileStatus {
             .push("powerprofilesctl available (platform_profile abstraction)".into());
     }
 
-    st.notes.push(format!(
-        "expected driver '{}' not exposing profile sysfs",
-        p.driver
-    ));
+    if !st.interface_present {
+        st.notes.push(format!(
+            "expected driver '{}' not exposing profile sysfs",
+            p.driver
+        ));
+    }
     st
 }
 
