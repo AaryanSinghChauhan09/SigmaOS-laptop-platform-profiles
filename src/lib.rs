@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-laptop-platform-profiles — vendor platform-profile detection.
 //!
 //! Maps DMI vendor → expected platform-profile driver, probes
