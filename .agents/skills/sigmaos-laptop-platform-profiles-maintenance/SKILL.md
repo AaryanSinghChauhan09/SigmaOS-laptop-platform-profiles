@@ -1,6 +1,6 @@
 ---
 name: sigmaos-laptop-platform-profiles-maintenance
-description: Maintain SigmaOS-laptop-platform-profiles (system): Laptop Platform Profiles
+description: "Maintain SigmaOS-laptop-platform-profiles (system): Laptop Platform Profiles"
 ---
 
 # SigmaOS-laptop-platform-profiles Maintenance & Parity Skill
