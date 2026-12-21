@@ -7,7 +7,7 @@ description = "Laptop Platform Profiles"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-laptop-platform-profiles"]
 depends_on = []
 
 [maturity]
