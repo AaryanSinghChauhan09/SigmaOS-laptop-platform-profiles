@@ -4,7 +4,7 @@ Laptop Platform Profiles
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-laptop-platform-profiles`
 - **Maturity:** Implemented
 - **Language:** rust
 
