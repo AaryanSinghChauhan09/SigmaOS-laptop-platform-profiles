@@ -1,6 +1,6 @@
 # SigmaOS-laptop-platform-profiles
 
-- **Description:** Laptop Platform Profiles
+- **Description:** Vendor platform-profile detection.
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~296 non-empty LOC
 - **Tests:** `tests/` present

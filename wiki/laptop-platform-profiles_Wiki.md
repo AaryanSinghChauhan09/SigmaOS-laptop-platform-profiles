@@ -1,6 +1,6 @@
 # SigmaOS-laptop-platform-profiles Component Wiki
 
-Laptop Platform Profiles
+Vendor platform-profile detection.
 
 ## Component contract
 

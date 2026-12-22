@@ -1,10 +1,10 @@
 # SigmaOS-laptop-platform-profiles
 
-Laptop Platform Profiles
+Vendor platform-profile detection.
 
 ## Overview
 
-`SigmaOS-laptop-platform-profiles` — Laptop Platform Profiles. It follows the fleet-wide
+`SigmaOS-laptop-platform-profiles` — Vendor platform-profile detection.. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 

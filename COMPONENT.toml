@@ -3,7 +3,7 @@ name = "SigmaOS-laptop-platform-profiles"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Laptop Platform Profiles"
+description = "Vendor platform-profile detection."
 upstream = []
 
 [contract]

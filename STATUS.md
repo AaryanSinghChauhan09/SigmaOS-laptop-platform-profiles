@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Laptop Platform Profiles
+- **Description:** Vendor platform-profile detection.
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-laptop-platform-profiles` · Version `0.1.0` · Kind `hardware` · Category `Hardware`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
